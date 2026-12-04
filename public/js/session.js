@@ -36,22 +36,40 @@ export class LocalSession {
   close() {}
 }
 
+// Ligação WebSocket ao servidor LAN (npm start). Devolve um "transporte": {send, close, onmessage, onclose}.
+export function lanTransport() {
+  return new Promise((resolve, reject) => {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    let ws;
+    try { ws = new WebSocket(`${proto}://${location.host}`); } catch (e) { reject(e); return; }
+    const tr = { onmessage: null, onclose: null, kind: 'lan' };
+    tr.send = (s) => { if (ws.readyState === 1) ws.send(s); };
+    tr.close = () => { ws.onclose = null; try { ws.close(); } catch { /* */ } };
+    const timer = setTimeout(() => { reject(new Error('timeout')); tr.close(); }, 5000);
+    ws.onopen = () => { clearTimeout(timer); resolve(tr); };
+    ws.onerror = () => { clearTimeout(timer); reject(new Error('ws')); };
+    ws.onmessage = (ev) => tr.onmessage?.(ev.data);
+    ws.onclose = () => tr.onclose?.();
+  });
+}
+
+// Sessão em rede: igual para LAN (WebSocket) e online (WebRTC); só muda o transporte.
 export class NetSession {
   constructor(game) {
-    this.game = game; this.isNet = true; this.ws = null; this.id = null; this.hostId = null; this.lobby = null;
+    this.game = game; this.isNet = true; this.tr = null; this.id = null; this.hostId = null; this.lobby = null;
+    this.kind = null; this.code = null; this.ownsRoom = false;
   }
   get isHost() { return this.id != null && this.id === this.hostId; }
 
-  connect(name, skin) {
+  // liga-se através do transporte e faz o "aperto de mão" (welcome -> hello)
+  start(tr, name, skin, ownsRoom = false) {
+    this.tr = tr; this.kind = tr.kind; this.code = tr.code || null; this.ownsRoom = ownsRoom;
     return new Promise((resolve, reject) => {
-      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      let ws;
-      try { ws = new WebSocket(`${proto}://${location.host}`); } catch (e) { reject(e); return; }
-      this.ws = ws;
       let done = false;
-      const timer = setTimeout(() => { if (!done) { done = true; reject(new Error('timeout')); try { ws.close(); } catch { /* */ } } }, 5000);
-      ws.onmessage = (ev) => {
-        let m; try { m = JSON.parse(ev.data); } catch { return; }
+      const timer = setTimeout(() => { if (!done) { done = true; reject(new Error('timeout')); this.close(); } }, 8000);
+      tr.onmessage = (data) => {
+        let m; try { m = JSON.parse(data); } catch { return; }
+        if (m.t === 'full') { if (!done) { done = true; clearTimeout(timer); const e = new Error('full'); e.type = 'full'; reject(e); this.close(); } return; }
         if (m.t === 'welcome') {
           this.id = m.id;
           this.send({ t: 'hello', name, skin });
@@ -60,12 +78,14 @@ export class NetSession {
         }
         this.onMessage(m);
       };
-      ws.onerror = () => { if (!done) { done = true; clearTimeout(timer); reject(new Error('ws')); } };
-      ws.onclose = () => { if (done) this.game.onDisconnected(); };
+      tr.onclose = () => {
+        if (!done) { done = true; clearTimeout(timer); reject(new Error('closed')); return; }
+        if (this.tr) { this.tr = null; this.game.onDisconnected(this); }
+      };
     });
   }
 
-  send(msg) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(msg)); }
+  send(msg) { this.tr?.send(JSON.stringify(msg)); }
   reportDeath(victim, killer) { this.send({ t: 'died', victim, killer }); }
   reportTarget(i) { this.send({ t: 'td', i }); }
   tick() {}
@@ -87,7 +107,8 @@ export class NetSession {
   }
 
   close() {
-    if (this.ws) { this.ws.onclose = null; try { this.ws.close(); } catch { /* */ } }
-    this.ws = null;
+    const tr = this.tr;
+    this.tr = null;
+    if (tr) { tr.onclose = null; tr.onmessage = null; try { tr.close(); } catch { /* */ } }
   }
 }

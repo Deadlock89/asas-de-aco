@@ -1,4 +1,5 @@
 // HUD: miras, marcadores de inimigos, radar, vida, munições, avisos e quadro de pontuação.
+import { t } from './i18n.js';
 const $ = (id) => document.getElementById(id);
 
 export class HUD {
@@ -46,7 +47,7 @@ export class HUD {
     this.el.reload.style.width = (v.missiles >= 4 ? 0 : v.reload * 100) + '%';
     this.el.heat.style.width = (v.heat * 100) + '%';
     this.el.heat.classList.toggle('over', v.overheated);
-    this.el.heatLbl.textContent = v.overheated ? 'SOBREAQUECIDO' : 'CANHÃO';
+    this.el.heatLbl.textContent = t(v.overheated ? 'hudOverheat' : 'hudGun');
   }
 
   // lista: {id, x, y, on, ang, label, dist, cls, lockP}

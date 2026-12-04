@@ -38,6 +38,18 @@ button.big small { display: block; font-size: 12.5px; font-weight: 400; color: #
 .skinpick { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .skinpick span { flex: 1; text-align: center; font-size: 17px; color: #fff; text-transform: none; letter-spacing: 1px; }
 .hint { color: #9db8cc; font-size: 13.5px; }
+.hint.small { font-size: 12.5px; margin-top: 6px; }
+.panel.main .row { justify-content: flex-start; gap: 14px 18px; }
+.panel.main .field.inline .seg { margin-top: 0; }
+.joinrow { display: flex; gap: 8px; margin-top: 6px; align-items: stretch; }
+.joinrow input { flex: 1; min-width: 0; margin-top: 0 !important; display: block; padding: 10px 12px; font-size: 16px; border-radius: 8px; border: 1px solid rgba(160,220,255,0.25); background: rgba(0,0,0,0.3); color: #fff; outline: none; user-select: text; font-family: inherit; }
+.joinrow input:focus { border-color: #5fc3ff; }
+.joinrow input.bad { border-color: #ff6b5f; }
+#roomCode { text-transform: uppercase; letter-spacing: 3px; }
+#shareLink { font-size: 13.5px; color: #9fe3ff; }
+.share { margin: 0 0 6px; }
+.share .hint { margin: 0; }
+b.code { color: #ffd27a; letter-spacing: 2px; }
 .wait { color: #ffd27a; font-size: 14px; }
 .keys { width: 100%; border-collapse: collapse; font-size: 14px; }
 .keys td { padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,0.07); }
@@ -86,7 +98,7 @@ table.scores tr.tb td:first-child { color: #ff9a90; }
 .marker.off .arrow { display: block; }
 .marker.locking .lock { display: block; border-color: #ffb03b; }
 .marker.locked .lock { display: block; border-color: #ff3b30; box-shadow: 0 0 10px #ff3b30; }
-.marker.locked .lbl::before { content: 'BLOQUEADO  '; color: #ff3b30; font-weight: 700; }
+.marker.locked .lbl::before { content: var(--lock-txt, 'BLOQUEADO  '); color: #ff3b30; font-weight: 700; }
 
 #topBar { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); text-align: center; }
 #score { font-size: 22px; font-weight: 700; letter-spacing: 1px; padding: 6px 18px; background: rgba(6,18,28,0.55); border-radius: 10px; border: 1px solid rgba(160,220,255,0.15); }

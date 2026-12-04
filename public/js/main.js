@@ -16,23 +16,25 @@ import { GameAudio } from './audio.js';
 import { Input } from './input.js';
 import { HUD } from './hud.js';
 import { UI } from './ui.js';
-import { LocalSession, NetSession, teamKills } from './session.js';
+import { LocalSession, NetSession, lanTransport, teamKills } from './session.js';
+import { t as tr, botName, isBotId } from './i18n.js';
+import { HostRoom, joinRoom, parseCode } from './p2p.js';
 
 const RESPAWN_DELAY = 4;
 const INVULN = 3;
-const BOT_NAMES = ['Víbora', 'Corvo', 'Lobo', 'Abutre'];
 const BOT_SKINS = [3, 2, 1, 5];
 const FWD = new THREE.Vector3(0, 0, -1);
 const UP = new THREE.Vector3(0, 1, 0);
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const r2 = (x) => Math.round(x * 100) / 100;
+const errCode = (e) => (e ? `<br><small>(${esc(e.type || e.message || e)})</small>` : '');
 const r4 = (x) => Math.round(x * 10000) / 10000;
 
 class Entity {
   constructor(game, r, owned) {
     this.game = game;
-    this.id = r.id; this.name = r.name; this.team = r.team; this.skin = r.skin; this.isBot = !!r.bot;
+    this.id = r.id; this.name = r.bot || isBotId(r.id) ? botName(r.id) : r.name; this.team = r.team; this.skin = r.skin; this.isBot = !!r.bot;
     this.isEntity = true; this.owned = owned; this.isPlayer = false;
     this.model = buildPlane(r.skin);
     this.model.group.visible = false;
@@ -114,6 +116,12 @@ class Game {
     this.clock = new THREE.Clock();
     this.renderer.setAnimationLoop(() => this.frame());
     document.getElementById('loading')?.remove();
+    // link de convite (…#sala=CODIGO): entra logo na sala do amigo
+    const code = parseCode((location.hash.match(/(?:sala|room)=[A-Za-z0-9]+/) || [''])[0]);
+    if (code) {
+      history.replaceState(null, '', location.pathname + location.search);
+      this.joinOnline(code);
+    }
   }
 
   // ------------------------------------------------------------------ geral
@@ -258,7 +266,7 @@ class Game {
     const p = this.ui.prefs;
     const roster = [{ id: 'me', name: p.name, skin: p.skin, team: 'A' }];
     if (mode === 'combat') {
-      for (let i = 0; i < config.bots; i++) roster.push({ id: 'b' + (i + 1), name: BOT_NAMES[i], skin: BOT_SKINS[i], team: 'B', bot: true });
+      for (let i = 0; i < config.bots; i++) roster.push({ id: 'b' + (i + 1), name: botName('b' + (i + 1)), skin: BOT_SKINS[i], team: 'B', bot: true });
     }
     const scores = {};
     for (const r of roster) scores[r.id] = { name: r.name, team: r.team, kills: 0, deaths: 0 };
@@ -277,24 +285,49 @@ class Game {
     this.input.enabled = true;
     for (const r of this.match.roster) this.addEntity(r);
     this.input.requestLock();
-    this.hud.feed(this.match.mode === 'training' ? 'Treino: destrói casas, carros e bidões de petróleo!' : 'Boa caça, piloto!');
+    this.hud.feed(tr(this.match.mode === 'training' ? 'feedTraining' : 'feedHunt'));
   }
 
-  connectNet() {
+  // multijogador na rede local (servidor Node: npm start)
+  connectLan() {
+    this.openNet(tr('connectingServer'), lanTransport, () => tr('errServer'));
+  }
+
+  // multijogador online: este browser cria a sala e serve de anfitrião
+  hostOnline() {
+    this.openNet(tr('creatingRoom'), async () => (await HostRoom.create()).localTransport(), (e) => tr('errP2P') + errCode(e), true);
+  }
+
+  // multijogador online: entrar na sala de um amigo
+  joinOnline(code) {
+    this.openNet(tr('connectingRoom', { code }), () => joinRoom(code),
+      (e) => (e?.type === 'peer-unavailable' ? tr('errRoomNotFound', { code }) : tr('errP2P') + errCode(e)));
+  }
+
+  async openNet(waitText, getLink, errText, ownsRoom = false) {
     this.audio.init();
-    this.ui.connecting();
-    this.session?.close();
+    this.leaveNet();
+    const attempt = this.netAttempt;
+    this.ui.connecting(waitText);
+    let link;
+    try { link = await getLink(); } catch (e) {
+      console.warn('[rede]', e);
+      if (attempt === this.netAttempt) this.ui.error(errText(e));
+      return;
+    }
+    if (attempt !== this.netAttempt) { link.close(); return; } // o jogador desistiu entretanto
     const s = this.session = new NetSession(this);
-    s.connect(this.ui.prefs.name, this.ui.prefs.skin).then(() => {
-      this.myId = s.id;
-      if (s.lobby) this.ui.lobby(s.lobby); else this.ui.connecting('Ligado! À espera da sala…');
-    }).catch(() => {
-      this.session = null;
-      this.ui.error('Não foi possível ligar ao servidor multijogador.<br>Confirma que o jogo foi aberto através do servidor (<code>npm start</code>) e que estás na mesma rede.');
-    });
+    try { await s.start(link, this.ui.prefs.name, this.ui.prefs.skin, ownsRoom); } catch (e) {
+      if (this.session === s) { this.session = null; this.ui.error(e?.type === 'full' ? tr('errRoomFull') : errText(e)); }
+      return;
+    }
+    if (this.session !== s) return;
+    this.myId = s.id;
+    if (s.lobby) this.ui.lobby(s.lobby); else this.ui.connecting(tr('connectedWaiting'));
   }
 
   leaveNet() {
+    this.netAttempt = (this.netAttempt || 0) + 1;
     this.session?.close();
     this.session = null;
   }
@@ -303,10 +336,12 @@ class Game {
     this.ui.lobby(m);
   }
 
-  onDisconnected() {
+  onDisconnected(s) {
+    if (s && this.session !== s) return;
     this.session = null;
-    if (this.state === 'playing' || this.state === 'results' || this.state === 'lobby') { this.enterMenu(); this.ui.error('A ligação ao servidor foi perdida.'); }
-    else if (this.ui.screen === 'lobby' || this.ui.screen === 'connecting') this.ui.error('A ligação ao servidor foi perdida.');
+    const msg = s?.kind === 'p2p' && !s.ownsRoom ? tr('errHostLeft') : tr('errLost');
+    if (this.state === 'playing' || this.state === 'results' || this.state === 'lobby') { this.enterMenu(); this.ui.error(msg); }
+    else if (this.ui.screen === 'lobby' || this.ui.screen === 'connecting') this.ui.error(msg);
   }
 
   startNetMatch(m) {
@@ -345,7 +380,7 @@ class Game {
 
   onLeft(id) {
     const e = this.byId(id);
-    if (e && !e.isBot) { this.hud.feed(`${esc(e.name)} saiu da partida`); this.removeEntity(e); }
+    if (e && !e.isBot) { this.hud.feed(tr('feedLeft', { name: esc(e.name) })); this.removeEntity(e); }
   }
 
   endMatch(m) {
@@ -452,10 +487,10 @@ class Game {
     if (v && !v.owned && v.alive) { v.alive = false; this.explodePlane(v); }
     const vn = v ? esc(v.name) : '?';
     const cls = (e) => (e && this.player && e.team === this.player.team ? 'ally' : 'enemy');
-    if (k && k !== v) this.hud.feed(`<b class="${cls(k)}">${esc(k.name)}</b> abateu <b class="${cls(v)}">${vn}</b>`);
-    else this.hud.feed(`<b class="${cls(v)}">${vn}</b> despenhou-se`);
+    if (k && k !== v) this.hud.feed(tr('feedKill', { k: `<b class="${cls(k)}">${esc(k.name)}</b>`, v: `<b class="${cls(v)}">${vn}</b>` }));
+    else this.hud.feed(tr('feedCrash', { v: `<b class="${cls(v)}">${vn}</b>` }));
     if (m.killer === this.myId && m.victim !== this.myId) {
-      this.audio.kill(); this.hud.hitMarker(true); this.hud.popup(`ABATIDO: ${v ? v.name : ''}`);
+      this.audio.kill(); this.hud.hitMarker(true); this.hud.popup(tr('killedPopup', { name: v ? v.name : '' }));
     }
   }
 
@@ -475,7 +510,7 @@ class Game {
     }
     if (by === this.myId && this.match) {
       this.match.points += t.def.points; this.match.destroyed++;
-      this.hud.popup(`+${t.def.points}  ${t.def.label}`);
+      this.hud.popup(`+${t.def.points}  ${tr('target.' + t.type)}`);
     }
   }
 
@@ -640,7 +675,7 @@ class Game {
       if (inp.rmbPressed || inp.wasPressed('KeyF')) this.fireMissile(p, p.lockTime >= MISSILE.lockTime ? p.lockTarget : null);
     }
     if (inp.wasPressed('KeyV')) { this.camFar = !this.camFar; }
-    if (inp.wasPressed('KeyM')) { this.audio.setMuted(!this.audio.muted); this.hud.feed(this.audio.muted ? 'Som desligado' : 'Som ligado'); }
+    if (inp.wasPressed('KeyM')) { this.audio.setMuted(!this.audio.muted); this.hud.feed(tr(this.audio.muted ? 'soundOff' : 'soundOn')); }
   }
 
   simulate(dt) {
@@ -790,9 +825,9 @@ class Game {
 
   scoreTableHTML(scores, mode) {
     const rows = Object.entries(scores).sort((a, b) => b[1].kills - a[1].kills || a[1].deaths - b[1].deaths);
-    const teamName = (t) => (mode === 'pvp' ? '' : t === 'A' ? 'Aliado' : 'Inimigo');
-    return `<table class="scores"><tr><th>Piloto</th>${mode === 'pvp' ? '' : '<th>Equipa</th>'}<th>Abates</th><th>Mortes</th></tr>
-      ${rows.map(([id, s]) => `<tr class="${String(id) === String(this.myId) ? 'me' : ''} ${s.team === 'B' ? 'tb' : 'ta'}"><td>${esc(s.name)}</td>${mode === 'pvp' ? '' : `<td>${teamName(s.team)}</td>`}<td>${s.kills}</td><td>${s.deaths}</td></tr>`).join('')}
+    const teamName = (t) => (mode === 'pvp' ? '' : tr(t === 'A' ? 'ally' : 'foe'));
+    return `<table class="scores"><tr><th>${tr('pilot')}</th>${mode === 'pvp' ? '' : `<th>${tr('team')}</th>`}<th>${tr('kills')}</th><th>${tr('deaths')}</th></tr>
+      ${rows.map(([id, s]) => `<tr class="${String(id) === String(this.myId) ? 'me' : ''} ${s.team === 'B' ? 'tb' : 'ta'}"><td>${esc(isBotId(id) ? botName(id) : s.name)}</td>${mode === 'pvp' ? '' : `<td>${teamName(s.team)}</td>`}<td>${s.kills}</td><td>${s.deaths}</td></tr>`).join('')}
       </table>`;
   }
 
@@ -839,7 +874,7 @@ class Game {
     if (p.lockTarget && !p.lockTarget.isEntity) {
       const t = p.lockTarget;
       const sp = this.project(_v.copy(t.pos).add(_v2.set(0, t.radius * 0.5, 0)), {});
-      if (!sp.behind) list.push({ id: 'g' + t.idx, x: sp.x, y: sp.y, on: true, ang: 0, label: t.def.label, dist: t.pos.distanceTo(p.pos), cls: 'ground', lockP: Math.min(1, p.lockTime / MISSILE.lockTime) });
+      if (!sp.behind) list.push({ id: 'g' + t.idx, x: sp.x, y: sp.y, on: true, ang: 0, label: tr('target.' + t.type), dist: t.pos.distanceTo(p.pos), cls: 'ground', lockP: Math.min(1, p.lockTime / MISSILE.lockTime) });
     }
     if (pipT && p.alive) {
       const tti = pipD / (GUN.speed + p.speed * 0.2);
@@ -858,16 +893,16 @@ class Game {
 
     // pontuação e tempo
     if (m.mode === 'training') {
-      this.hud.scoreText(`<span class="lbl">PONTOS</span> <b>${m.points}</b> <span class="sep">·</span> <span class="lbl">ALVOS</span> <b>${m.destroyed}</b>`);
-      this.hud.timerText('TREINO');
+      this.hud.scoreText(`<span class="lbl">${tr('hudPoints')}</span> <b>${m.points}</b> <span class="sep">·</span> <span class="lbl">${tr('hudTargets')}</span> <b>${m.destroyed}</b>`);
+      this.hud.timerText(tr('hudTraining'));
     } else {
       if (m.mode === 'pvp') {
         const mine = m.scores[this.myId]?.kills ?? 0;
         let best = 0; for (const [id, s] of Object.entries(m.scores)) if (String(id) !== String(this.myId)) best = Math.max(best, s.kills);
-        this.hud.scoreText(`<span class="a">TU ${mine}</span> <span class="sep">|</span> <span class="b">${best} MELHOR RIVAL</span> <span class="lim">/ ${m.config.killLimit}</span>`);
+        this.hud.scoreText(`<span class="a">${tr('hudYou')} ${mine}</span> <span class="sep">|</span> <span class="b">${best} ${tr('hudBestRival')}</span> <span class="lim">/ ${m.config.killLimit}</span>`);
       } else {
         const a = teamKills(m.scores, 'A'), b = teamKills(m.scores, 'B');
-        this.hud.scoreText(`<span class="a">${m.net ? 'EQUIPA' : 'TU'} ${a}</span> <span class="sep">|</span> <span class="b">${b} INIMIGOS</span> <span class="lim">/ ${m.config.killLimit}</span>`);
+        this.hud.scoreText(`<span class="a">${tr(m.net ? 'hudTeam' : 'hudYou')} ${a}</span> <span class="sep">|</span> <span class="b">${b} ${tr('hudEnemies')}</span> <span class="lim">/ ${m.config.killLimit}</span>`);
       }
       const left = Math.max(0, (m.endTime - performance.now()) / 1000);
       this.hud.timerText(`${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`);
@@ -879,14 +914,14 @@ class Game {
     for (const mi of this.weapons.missiles) if (mi.target === p && mi.pos.distanceTo(p.pos) < 3000) incoming = true;
     if (p.alive) {
       const clear = p.pos.y - this.world.clearanceAt(p.pos.x + p.vel.x * 1.5, p.pos.z + p.vel.z * 1.5);
-      if (incoming) { warnMain = 'MÍSSIL!'; warnSub = 'Faz uma curva apertada'; }
-      else if (clear < 70 && p.vel.y < -5) { warnMain = 'SOBE!'; warnSub = 'Terreno muito perto'; }
-      else if (p.outside > 0) { warnMain = 'REGRESSA À ZONA DE COMBATE'; warnSub = `${Math.max(0, 8 - p.outside).toFixed(1)} s`; }
-      else if (p.flight?.stall) { warnMain = 'PERDA DE SUSTENTAÇÃO'; warnSub = 'Baixa o nariz e acelera'; }
+      if (incoming) { warnMain = tr('warnMissile'); warnSub = tr('warnMissileSub'); }
+      else if (clear < 70 && p.vel.y < -5) { warnMain = tr('warnPull'); warnSub = tr('warnPullSub'); }
+      else if (p.outside > 0) { warnMain = tr('warnZone'); warnSub = `${Math.max(0, 8 - p.outside).toFixed(1)} s`; }
+      else if (p.flight?.stall) { warnMain = tr('warnStall'); warnSub = tr('warnStallSub'); }
       this.hud.center('');
     } else {
       const left = Math.max(0, p.respawnAt - performance.now() / 1000);
-      this.hud.center(m.ended ? '' : `<div class="dead">ABATIDO</div><div>De volta ao ar em ${left.toFixed(1)} s</div>`);
+      this.hud.center(m.ended ? '' : `<div class="dead">${tr('shotDown')}</div><div>${tr('respawnIn', { s: left.toFixed(1) })}</div>`);
     }
     this.hud.warn(warnMain, warnSub);
     this.hud.lowHealth(p.alive && p.hp / p.maxHp < 0.28);
@@ -917,5 +952,5 @@ try {
 } catch (err) {
   console.error(err);
   const l = document.getElementById('loading');
-  if (l) l.innerHTML = `<div class="err">Erro ao iniciar o jogo: ${esc(err.message)}<br>O teu browser precisa de suportar WebGL2.</div>`;
+  if (l) l.innerHTML = `<div class="err">${tr('errStart', { msg: esc(err.message) })}</div>`;
 }
