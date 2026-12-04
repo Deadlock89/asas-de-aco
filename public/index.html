@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Asas de Aço</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">
+    { "imports": { "three": "/lib/three/build/three.module.js", "three/addons/": "/lib/three/examples/jsm/" } }
+  </script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud" class="hidden">
+    <div id="markers"></div>
+    <div id="noseRing"></div>
+    <div id="aimDot"></div>
+    <div id="pipper"></div>
+    <div id="hitMarker"></div>
+    <div id="popups"></div>
+
+    <div id="topBar"><div id="score"></div><div id="timer"></div></div>
+    <div id="killfeed"></div>
+    <div id="warnings"><div id="warnMain"></div><div id="warnSub"></div></div>
+    <div id="centerMsg"></div>
+
+    <div id="panelL" class="panelHud">
+      <div class="hpRow"><span class="lbl">ESTRUTURA</span><span id="hpText">100</span></div>
+      <div class="bar"><div id="hpFill"></div></div>
+      <div class="instr">
+        <div><span class="lbl">VEL</span><b id="spdVal">0</b><small>km/h</small></div>
+        <div><span class="lbl">ALT</span><b id="altVal">0</b><small>m</small></div>
+        <div><span class="lbl">G</span><b id="gVal">1.0</b></div>
+      </div>
+      <div class="thrWrap"><div class="thr"><div id="thrFill"></div></div><span class="lbl">MOTOR</span></div>
+      <div class="boostRow"><span class="lbl">TURBO</span><div class="bar small"><div id="boostFill"></div></div></div>
+    </div>
+
+    <div id="panelR" class="panelHud">
+      <div class="lbl">MÍSSEIS</div>
+      <div id="missileIcons"></div>
+      <div class="bar small"><div id="reloadFill"></div></div>
+      <div class="lbl" id="heatLbl">CANHÃO</div>
+      <div class="bar small"><div id="heatFill"></div></div>
+    </div>
+
+    <canvas id="radar" width="210" height="210"></canvas>
+    <div id="vignette"></div>
+    <div id="scoreboard" class="hidden"></div>
+    <div id="clickToFly" class="hidden">Clica para controlar o avião</div>
+  </div>
+
+  <div id="menu"></div>
+  <div id="loading"><div class="logo">✈ ASAS DE AÇO</div><div>A gerar as ilhas…</div></div>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
